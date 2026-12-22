@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rwt_tools</title>
+  <style>
+    :root { --bg:#fff; --fg:#1a1a1a; --muted:#666; --card:#f3f4f6; --accent:#2563eb; --ok:#16a34a; --bad:#dc2626; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#111; --fg:#eee; --muted:#999; --card:#1f2125; }
+    }
+    body { font: 15px system-ui, sans-serif; background: var(--bg); color: var(--fg); max-width: 720px; margin: 0 auto; padding: 16px; }
+    #log { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+    .msg { padding: 8px 12px; border-radius: 10px; background: var(--card); white-space: pre-wrap; }
+    .msg.user { background: var(--accent); color: #fff; align-self: flex-end; }
+    .call { font: 13px ui-monospace, monospace; background: var(--card); border-left: 3px solid var(--muted); border-radius: 6px; padding: 6px 10px; }
+    .call.ok { border-color: var(--ok); }
+    .call.error { border-color: var(--bad); }
+    .call pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+    form { display: flex; gap: 8px; }
+    input, textarea { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--bg); color: var(--fg); font: inherit; }
+    button { padding: 8px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: wait; }
+    details { margin-top: 24px; }
+    #out { white-space: pre-wrap; background: var(--card); padding: 8px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h1>rwt_tools</h1>
+  <div id="log"></div>
+
+  <form id="chat-form">
+    <input id="msg" placeholder="e.g. Weather in Paris and the time in Tokyo?" autocomplete="off">
+    <button id="send">Send</button>
+  </form>
+
+  <details>
+    <summary>Structured output: email to JSON</summary>
+    <textarea id="email" rows="6" style="width:100%;box-sizing:border-box;margin:8px 0" placeholder="Paste an email here"></textarea>
+    <button id="extract">Extract</button>
+    <pre id="out"></pre>
+  </details>
+
+  <script>
+    const log = document.getElementById("log");
+
+    // All dynamic text goes through textContent, never innerHTML (model and tool output is untrusted)
+    function addMessage(cls, text) {
+      const d = document.createElement("div");
+      d.className = "msg " + cls;
+      d.textContent = text;
+      log.append(d);
+      return d;
+    }
+
+    function addCall(c) {
+      const d = document.createElement("div");
+      d.className = "call " + c.status;
+      const head = document.createElement("div");
+      head.textContent = `🔧 ${c.name}(${JSON.stringify(c.input)}) → ${c.status}`;
+      const body = document.createElement("pre");
+      body.textContent = typeof c.output === "string" ? c.output : JSON.stringify(c.output, null, 2);
+      d.append(head, body);
+      log.append(d);
+    }
+
+    async function post(url, body) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res.json();
+    }
+
+    document.getElementById("chat-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("msg");
+      const send = document.getElementById("send");
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.value = "";
+      send.disabled = true;
+      addMessage("user", text);
+      const waiting = addMessage("", "...");
+
+      try {
+        const r = await post("/api/chat", { message: text });
+        waiting.remove();
+        if (r.error) return addMessage("", "Error: " + r.error);
+        (r.calls || []).forEach(addCall); // tool calls first, then the final answer
+        addMessage("", r.text);
+      } catch (err) {
+        waiting.remove();
+        addMessage("", "Request failed: " + err.message);
+      } finally {
+        send.disabled = false;
+      }
+    });
+
+    document.getElementById("extract").addEventListener("click", async () => {
+      const out = document.getElementById("out");
+      out.textContent = "...";
+      const r = await post("/api/extract", { text: document.getElementById("email").value });
+      out.textContent = JSON.stringify(r, null, 2);
+    });
+  </script>
+</body>
+</html>

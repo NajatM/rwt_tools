@@ -1,14 +1,12 @@
-import { chat } from "./agent.js";
-import { config } from "dotenv";
-config({ override: true });
+import "dotenv/config";
+import express from "express";
 import { z } from "zod";
 import { extractEmail } from "./extract.js";
-import express from "express";
-console.log("key length:", process.env.ANTHROPIC_API_KEY?.length);
+import { chat } from "./agent.js";
+
 const app = express();
 app.use(express.json());
-
-app.get("/", (_req, res) => res.send("hello"));
+app.use(express.static("public")); // serves public/index.html at "/"
 
 app.post("/api/extract", async (req, res) => {
   try {
@@ -18,6 +16,7 @@ app.post("/api/extract", async (req, res) => {
     res.status(422).json({ error: e.message });
   }
 });
+
 app.post("/api/chat", async (req, res) => {
   try {
     const { message } = z.object({ message: z.string().min(1) }).parse(req.body);
@@ -26,4 +25,13 @@ app.post("/api/chat", async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+
+// Built-in mock of the bookmarks API. Remove it once BOOKMARKS_API_URL points to rwt_web.
+const bookmarks = [
+  { id: 1, title: "Zod docs", url: "https://zod.dev" },
+  { id: 2, title: "Open-Meteo", url: "https://open-meteo.com" },
+  { id: 3, title: "Anthropic docs", url: "https://docs.anthropic.com" },
+];
+app.get("/mock/bookmarks", (_req, res) => res.json(bookmarks));
+
 app.listen(3000, () => console.log("http://localhost:3000"));
