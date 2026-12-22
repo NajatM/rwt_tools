@@ -36,7 +36,6 @@ export async function extractEmail(text: string) {
     } catch (e: any) {
       lastError = "Not valid JSON: " + e.message;
     }
-
     messages.push({ role: "assistant", content: raw });
     messages.push({ role: "user", content: `Rejected:\n${lastError}\nReturn corrected JSON only.` });
   }
