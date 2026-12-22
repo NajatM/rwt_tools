@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>rwt_tools</title>
   <style>
-    :root { --bg:#fff; --fg:#1a1a1a; --muted:#666; --card:#f3f4f6; --accent:#2563eb; --ok:#16a34a; --bad:#dc2626; }
+    :root { --bg:#fff; --fg:#1a1a1a; --muted:#666; --card:#f3f4f6; --accent:#2563eb; --ok:#16a34a; --bad:#dc2626; --warn:#d97706; }
     @media (prefers-color-scheme: dark) {
       :root { --bg:#111; --fg:#eee; --muted:#999; --card:#1f2125; }
     }
@@ -15,12 +15,15 @@
     .msg.user { background: var(--accent); color: #fff; align-self: flex-end; }
     .call { font: 13px ui-monospace, monospace; background: var(--card); border-left: 3px solid var(--muted); border-radius: 6px; padding: 6px 10px; }
     .call.ok { border-color: var(--ok); }
-    .call.error { border-color: var(--bad); }
+    .call.error, .call.denied { border-color: var(--bad); }
+    .call.pending { border-color: var(--warn); }
     .call pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
     form { display: flex; gap: 8px; }
     input, textarea { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--bg); color: var(--fg); font: inherit; }
     button { padding: 8px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+    button.deny { background: var(--bad); }
     button:disabled { opacity: .5; cursor: wait; }
+    .actions { display: flex; gap: 8px; margin-top: 6px; }
     details { margin-top: 24px; }
     #out { white-space: pre-wrap; background: var(--card); padding: 8px; border-radius: 8px; }
   </style>
@@ -30,7 +33,7 @@
   <div id="log"></div>
 
   <form id="chat-form">
-    <input id="msg" placeholder="e.g. Weather in Paris and the time in Tokyo?" autocomplete="off">
+    <input id="msg" placeholder="e.g. Weather in Paris, then save https://zod.dev as Zod" autocomplete="off">
     <button id="send">Send</button>
   </form>
 
@@ -43,6 +46,8 @@
 
   <script>
     const log = document.getElementById("log");
+    const sendBtn = document.getElementById("send");
+    const sessionId = crypto.randomUUID(); // the server keeps the conversation under this id
 
     // All dynamic text goes through textContent, never innerHTML (model and tool output is untrusted)
     function addMessage(cls, text) {
@@ -73,29 +78,68 @@
       return res.json();
     }
 
+    // Renders a server response: executed calls, then either a confirmation card or the final answer
+    function render(r) {
+      if (r.error) return addMessage("", "Error: " + r.error);
+      (r.calls || []).forEach(addCall);
+      if (r.pending && r.pending.length) return askConfirmation(r.pending);
+      if (r.text) addMessage("", r.text);
+    }
+
+    function askConfirmation(pending) {
+      const card = document.createElement("div");
+      card.className = "call pending";
+      const title = document.createElement("div");
+      title.textContent = "⚠️ Confirm before this runs:";
+      card.append(title);
+
+      const decisions = {};
+      for (const p of pending) {
+        const row = document.createElement("div");
+        row.textContent = `${p.name}(${JSON.stringify(p.input)})`;
+        const actions = document.createElement("div");
+        actions.className = "actions";
+
+        for (const [label, value, cls] of [["Allow", true, ""], ["Deny", false, "deny"]]) {
+          const b = document.createElement("button");
+          b.textContent = label;
+          b.className = cls;
+          b.onclick = async () => {
+            decisions[p.id] = value;
+            actions.remove();
+            // Send once every pending call has a decision
+            if (Object.keys(decisions).length === pending.length) {
+              card.remove();
+              render(await post("/api/confirm", { sessionId, approvals: decisions }));
+            }
+          };
+          actions.append(b);
+        }
+        card.append(row, actions);
+      }
+      log.append(card);
+    }
+
     document.getElementById("chat-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = document.getElementById("msg");
-      const send = document.getElementById("send");
       const text = input.value.trim();
       if (!text) return;
 
       input.value = "";
-      send.disabled = true;
+      sendBtn.disabled = true;
       addMessage("user", text);
       const waiting = addMessage("", "...");
 
       try {
-        const r = await post("/api/chat", { message: text });
+        const r = await post("/api/chat", { sessionId, message: text });
         waiting.remove();
-        if (r.error) return addMessage("", "Error: " + r.error);
-        (r.calls || []).forEach(addCall); // tool calls first, then the final answer
-        addMessage("", r.text);
+        render(r);
       } catch (err) {
         waiting.remove();
         addMessage("", "Request failed: " + err.message);
       } finally {
-        send.disabled = false;
+        sendBtn.disabled = false;
       }
     });
 

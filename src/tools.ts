@@ -4,6 +4,7 @@ export interface Tool {
   name: string;
   description: string;
   schema: z.ZodType; // arguments are validated against this before run()
+  mutating?: boolean; // true = changes data, so the user must confirm first
   run: (args: any) => Promise<unknown>;
 }
 
@@ -65,7 +66,7 @@ const getWeather: Tool = {
   },
 };
 
-// ---------- Tool 3: bookmarks (read only) ----------
+// ---------- Tools 3 and 4: bookmarks ----------
 
 // Real rwt_web API if configured, otherwise the built-in mock route from server.ts
 const bookmarksUrl = () =>
@@ -84,9 +85,25 @@ const listBookmarks: Tool = {
   },
 };
 
+const addBookmark: Tool = {
+  name: "add_bookmark",
+  description: "Save a new bookmark. This changes data, so the user will be asked to confirm.",
+  schema: z.object({ title: z.string().min(1).max(120), url: z.string().url() }),
+  mutating: true,
+  run: async (args) => {
+    const res = await fetch(bookmarksUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    if (!res.ok) throw new Error(`Bookmarks API returned ${res.status}`);
+    return res.json();
+  },
+};
+
 // ---------- Registry (also the allowlist) ----------
 // To add a tool: define it above and add it to this array. Nothing else changes.
-const allTools: Tool[] = [getTime, getWeather, listBookmarks];
+const allTools: Tool[] = [getTime, getWeather, listBookmarks, addBookmark];
 
 export const registry = new Map<string, Tool>(allTools.map(t => [t.name, t]));
 
